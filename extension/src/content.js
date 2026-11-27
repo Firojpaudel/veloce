@@ -131,15 +131,32 @@
     return video.parentElement ? video.parentElement.getBoundingClientRect() : r;
   }
 
+  const isFullscreen = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+
   function isEligible(video) {
+    if (!video.isConnected) return false;
+    if (video.checkVisibility && !video.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
     const r = hitRect(video);
     if (r.width < 160 || r.height < 120) return false;
+    // Must actually be on screen (Shorts keeps neighbouring videos laid out off-screen)
+    if (r.bottom <= 0 || r.right <= 0 || r.top >= window.innerHeight || r.left >= window.innerWidth) return false;
     if (onSite("youtube.com")) {
       const p = location.pathname;
       if (!/^\/(watch|shorts|embed|live)/.test(p)) return false;
+      // Hover-preview players on thumbnails are a different video than the page's
+      if (video.closest("#inline-player, ytd-video-preview, #video-preview")) return false;
       return !!video.closest("#movie_player, #shorts-player, .html5-video-player, ytd-reel-video-renderer");
     }
     return true;
+  }
+
+  /** True when the pointer is really over this video's player, not over something stacked on top of it. */
+  function pointerOnPlayer(video, x, y) {
+    const top = document.elementFromPoint(x, y);
+    if (!top) return false;
+    if (top === badgeHost) return true;
+    const box = video.closest("ytd-reel-video-renderer") || video.closest(PLAYER_SELECTOR) || video.parentElement || video;
+    return top === video || box.contains(top);
   }
 
   // ------------------------------------------------------------------ floating hover button
@@ -162,8 +179,17 @@
   function placeBadge(video) {
     const r = hitRect(video);
     const vertical = r.height > r.width * 1.1;
-    badgeHost.style.top = `${Math.max(8, r.top + (vertical ? 14 : 12))}px`;
-    badgeHost.style.left = `${Math.min(window.innerWidth - 120, r.right - (vertical ? 108 : 112))}px`;
+    // Keep the badge inside both the visible part of the player and the viewport
+    const top = Math.max(8, r.top + (vertical ? 14 : 12));
+    const left = r.right - (vertical ? 108 : 112);
+    badgeHost.style.top = `${Math.min(top, window.innerHeight - 40, Math.max(8, r.bottom - 40))}px`;
+    badgeHost.style.left = `${Math.max(8, Math.max(r.left + 8, Math.min(window.innerWidth - 120, left)))}px`;
+  }
+
+  function hideBadgeNow() {
+    clearTimeout(hideTimer);
+    badgeHost.classList.remove("visible");
+    badgeVideo = null;
   }
 
   // Start the format lookup the moment someone points at a video: by the time they click, it's usually done.
@@ -180,6 +206,7 @@
   }
 
   function showBadge(video) {
+    if (isFullscreen()) return hideBadgeNow();
     clearTimeout(hideTimer);
     if (badgeVideo !== video) prefetch(video);
     badgeVideo = video;
@@ -213,17 +240,29 @@
     const now = performance.now();
     if (now - lastMove < 90) return;
     lastMove = now;
-    if (document.fullscreenElement) return;
+    if (isFullscreen()) { if (badgeVideo) hideBadgeNow(); return; }
     let hit = null;
     for (const v of videos) {
       const r = hitRect(v);
-      if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom && isEligible(v)) { hit = v; break; }
+      if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom
+        && isEligible(v) && pointerOnPlayer(v, e.clientX, e.clientY)) { hit = v; break; }
     }
     if (hit) showBadge(hit);
     else if (badgeVideo && !badgeHost.matches(":hover")) scheduleHide();
   }, { passive: true, capture: true });
 
-  window.addEventListener("scroll", () => { if (badgeVideo) placeBadge(badgeVideo); }, { passive: true, capture: true });
+  window.addEventListener("scroll", () => {
+    if (!badgeVideo) return;
+    if (isEligible(badgeVideo)) placeBadge(badgeVideo); else hideBadgeNow();
+  }, { passive: true, capture: true });
+  // Layout changes make the saved position wrong: hide, and the next mouse move puts it back correctly
+  for (const ev of ["fullscreenchange", "webkitfullscreenchange"]) document.addEventListener(ev, hideBadgeNow);
+  window.addEventListener("resize", hideBadgeNow, { passive: true });
+  screen.orientation?.addEventListener?.("change", hideBadgeNow);
+  document.addEventListener("visibilitychange", hideBadgeNow);
+  // YouTube changes pages in place (and switches theater mode) without a reload
+  document.addEventListener("yt-navigate-start", hideBadgeNow);
+  document.addEventListener("yt-page-data-updated", hideBadgeNow);
 
   // ------------------------------------------------------------------ deciding what to download
   const IN_FRAME = window.top !== window;
