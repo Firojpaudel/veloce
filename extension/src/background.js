@@ -176,7 +176,7 @@ function basename(path) {
 
 // ---------------------------------------------------------------------------- downloads
 
-async function startFileDownload({ url, filename = "", referrer = "" }) {
+async function startFileDownload({ url, filename = "", referrer = "", destination }) {
   const settings = await getSettings();
   const headers = { "User-Agent": navigator.userAgent };
   if (referrer && isHttp(referrer)) headers.Referer = referrer;
@@ -185,7 +185,7 @@ async function startFileDownload({ url, filename = "", referrer = "" }) {
 
   const data = await api("/download", {
     method: "POST",
-    body: { url, filename: basename(filename) || undefined, connections: settings.connections, headers },
+    body: { url, filename: basename(filename) || undefined, connections: settings.connections, headers, destination },
   });
   watchTasks();
   return data;
@@ -256,7 +256,8 @@ async function maybeIntercept(item) {
   if (!(await engineStatus(700))) return; // engine off: let Chrome download normally
 
   try {
-    await startFileDownload({ url, filename: item.filename, referrer: item.referrer });
+    // Not started from Veloce's UI: save to the normal Downloads folder, not the Veloce folder
+    await startFileDownload({ url, filename: item.filename, referrer: item.referrer, destination: "browser" });
   } catch {
     return; // engine refused: keep Chrome's download running
   }

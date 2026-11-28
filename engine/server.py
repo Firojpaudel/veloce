@@ -29,6 +29,38 @@ VELOCE_HOME = os.path.abspath(os.path.expanduser(os.environ.get("VELOCE_HOME", o
 DEFAULT_DOWNLOAD_DIR = os.path.abspath(
     os.path.expanduser(os.environ.get("VELOCE_DOWNLOAD_DIR", os.path.join("~", "Downloads", "veloce")))
 )
+
+
+def _user_downloads_dir() -> str:
+    """The OS Downloads folder (follows Windows folder redirection, e.g. OneDrive or another drive)."""
+    if os.environ.get("VELOCE_BROWSER_DOWNLOAD_DIR"):
+        return os.path.abspath(os.path.expanduser(os.environ["VELOCE_BROWSER_DOWNLOAD_DIR"]))
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            import uuid
+
+            class GUID(ctypes.Structure):
+                _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD),
+                            ("Data3", wintypes.WORD), ("Data4", ctypes.c_ubyte * 8)]
+
+            u = uuid.UUID("{374DE290-123F-4565-9164-39C4925E467B}")  # FOLDERID_Downloads
+            guid = GUID(u.fields[0], u.fields[1], u.fields[2], (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+            out = ctypes.c_wchar_p()
+            if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(out)) == 0:
+                path = out.value
+                ctypes.windll.ole32.CoTaskMemFree(out)
+                if path:
+                    return os.path.abspath(path)
+        except Exception:
+            pass
+    return os.path.abspath(os.path.expanduser(os.path.join("~", "Downloads")))
+
+
+# Ordinary browser downloads Veloce speeds up land where the browser would have put them,
+# not in the Veloce media folder.
+BROWSER_DOWNLOAD_DIR = _user_downloads_dir()
 HISTORY_FILE = os.path.join(VELOCE_HOME, "history.json")
 HISTORY_LIMIT = 200
 
@@ -203,10 +235,13 @@ def open_extension_folder() -> bool:
 def reveal_in_explorer(file_path: Optional[str]) -> bool:
     """Opens the platform file manager at a file (selected) or folder inside the download directory."""
     norm_path = os.path.normpath(file_path or DEFAULT_DOWNLOAD_DIR)
-    if not _within(norm_path, DEFAULT_DOWNLOAD_DIR) or not os.path.exists(norm_path):
+
+    def allowed(p: str) -> bool:
+        return _within(p, DEFAULT_DOWNLOAD_DIR) or _within(p, BROWSER_DOWNLOAD_DIR)
+
+    if not allowed(norm_path) or not os.path.exists(norm_path):
         parent = os.path.dirname(norm_path)
-        norm_path = parent if (parent and os.path.isdir(parent) and _within(parent, DEFAULT_DOWNLOAD_DIR)) \
-            else DEFAULT_DOWNLOAD_DIR
+        norm_path = parent if (parent and os.path.isdir(parent) and allowed(parent)) else DEFAULT_DOWNLOAD_DIR
     os.makedirs(DEFAULT_DOWNLOAD_DIR, exist_ok=True)
 
     try:
@@ -835,9 +870,15 @@ class RequestHandler(BaseHTTPRequestHandler):
             if not 1 <= connections <= MAX_CONNECTIONS:
                 raise BadRequest(f"'connections' must be between 1 and {MAX_CONNECTIONS}")
             filename = payload.get("filename")
+            if payload.get("destination") == "browser":
+                # A download the browser started itself: save it where the browser would have
+                os.makedirs(BROWSER_DOWNLOAD_DIR, exist_ok=True)
+                out_path = BROWSER_DOWNLOAD_DIR
+            else:
+                out_path = resolve_output_dir(payload.get("output_path"))
             task_id = STORE.create_task(
                 url=url,
-                output_path=resolve_output_dir(payload.get("output_path")),
+                output_path=out_path,
                 connections=connections,
                 headers=headers,
                 filename=filename if isinstance(filename, str) else None,
