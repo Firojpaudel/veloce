@@ -15,7 +15,7 @@ import urllib.request
 
 PACKAGE_ID = "Firojpaudel.Veloce"
 REPO = "https://github.com/Firojpaudel/veloce"
-MANIFEST_VERSION = "1.6.0"
+MANIFEST_VERSION = "1.28.0"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -70,6 +70,7 @@ PackageLocale: en-US
 Publisher: Firoj Paudel
 PublisherUrl: https://github.com/Firojpaudel
 PublisherSupportUrl: {REPO}/issues
+PrivacyUrl: {REPO}#privacy--security
 PackageName: Veloce
 PackageUrl: {REPO}
 License: MIT
